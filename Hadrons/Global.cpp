@@ -1,7 +1,7 @@
 /*
  * Global.cpp, part of Hadrons (https://github.com/aportelli/Hadrons)
  *
- * Copyright (C) 2015 - 2020
+ * Copyright (C) 2015 - 2023
  *
  * Author: Antonin Portelli <antonin.portelli@me.com>
  *
@@ -26,8 +26,12 @@
 
 #include <Hadrons/Global.hpp>
 
+#include <cerrno>
+#include <filesystem>
+
 using namespace Grid;
 using namespace Hadrons;
+using namespace std::chrono_literals;
 
 HadronsLogger Hadrons::HadronsLogError(1,"Error");
 HadronsLogger Hadrons::HadronsLogWarning(1,"Warning");
@@ -98,37 +102,23 @@ const std::string Hadrons::resultFileExt = "xml";
 // recursive mkdir /////////////////////////////////////////////////////////////
 int Hadrons::mkdir(const std::string dirName)
 {
-    if (!dirName.empty() and access(dirName.c_str(), R_OK|W_OK|X_OK))
+    if (!dirName.empty())
     {
-        mode_t mode755;
-        char   tmp[MAX_PATH_LENGTH];
-        char   *p = NULL;
-        size_t len;
+        std::error_code ec;
 
-        mode755 = S_IRWXU|S_IRGRP|S_IXGRP|S_IROTH|S_IXOTH;
-
-        snprintf(tmp, sizeof(tmp), "%s", dirName.c_str());
-        len = strlen(tmp);
-        if(tmp[len - 1] == '/')
+        std::filesystem::create_directories(dirName, ec);
+        if (ec)
         {
-            tmp[len - 1] = 0;
+            errno = ec.value();
+            return -1;
         }
-        for(p = tmp + 1; *p; p++)
+        if (access(dirName.c_str(), R_OK|W_OK|X_OK))
         {
-            if(*p == '/')
-            {
-                *p = 0;
-                ::mkdir(tmp, mode755);
-                *p = '/';
-            }
+            return -1;
         }
+    }
 
-        return ::mkdir(tmp, mode755);
-    }
-    else
-    {
-        return 0;
-    }
+    return 0;
 }
 
 std::string Hadrons::basename(const std::string &s)
@@ -182,12 +172,36 @@ void Hadrons::makeFileDir(const std::string filename, GridBase *g)
     }
 }
 
+std::string Hadrons::timeString(const GridTime t)
+{
+    std::stringstream ss;
+
+    if (t > 1s)
+    {
+        auto ts = std::chrono::duration<float>(t);
+
+        ss << std::setprecision(4) << ts.count() << " s";
+    }
+    else if (t > 1ms)
+    {
+        auto tms = std::chrono::duration<float, std::milli>(t);
+
+        ss << std::setprecision(4) << tms.count() << " ms";
+    }
+    else
+    {
+        auto tus = std::chrono::duration<unsigned int, std::micro>(t);
+
+        ss << tus.count() << " us";
+    }
+
+    return ss.str();
+}
+
 void Hadrons::printTimeProfile(const std::map<std::string, GridTime> &timing, 
                                GridTime total)
 {
-    typedef decltype(total.count()) Count;
-
-    std::map<Count, std::string, std::greater<Count>> rtiming;
+    std::map<GridTime, std::string, std::greater<GridTime>> rtiming;
     const double dtotal = static_cast<double>(total.count());
     auto cf = std::cout.flags();
     auto p  = std::cout.precision();
@@ -196,14 +210,14 @@ void Hadrons::printTimeProfile(const std::map<std::string, GridTime> &timing,
     for (auto &t: timing)
     {
         width = std::max(width, static_cast<unsigned int>(t.first.length()));
-        rtiming[t.second.count()] = t.first;
+        rtiming[t.second] = t.first;
     }
     for (auto &rt: rtiming)
     {
         LOG(Message) << std::setw(width) << rt.second << ": " 
-                     << rt.first << " us (" << std::fixed 
+                     << timeString(rt.first) << " (" << std::fixed 
                      << std::setprecision(1) 
-                     << static_cast<double>(rt.first)/dtotal*100 << "%)"
+                     << static_cast<double>(rt.first.count())/dtotal*100 << "%)"
                      << std::endl;
     }
     std::cout.flags(cf);

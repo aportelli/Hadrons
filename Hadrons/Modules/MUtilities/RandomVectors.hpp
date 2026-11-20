@@ -1,7 +1,7 @@
 /*
  * RandomVectors.hpp, part of Hadrons (https://github.com/aportelli/Hadrons)
  *
- * Copyright (C) 2015 - 2020
+ * Copyright (C) 2015 - 2023
  *
  * Author: Antonin Portelli <antonin.portelli@me.com>
  *
@@ -66,6 +66,7 @@ public:
 };
 
 MODULE_REGISTER_TMP(RandomFermions, TRandomVectors<FIMPL::FermionField>, MUtilities);
+MODULE_REGISTER_TMP(RandomPropagators, TRandomVectors<FIMPL::PropagatorField>, MUtilities);
 
 /******************************************************************************
  *                      TRandomVectors implementation                         *

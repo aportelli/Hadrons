@@ -1,10 +1,11 @@
 /*
  * EigenPack.hpp, part of Hadrons (https://github.com/aportelli/Hadrons)
  *
- * Copyright (C) 2015 - 2020
+ * Copyright (C) 2015 - 2023
  *
  * Author: Antonin Portelli <antonin.portelli@me.com>
  * Author: Peter Boyle <paboyle@ph.ed.ac.uk>
+ * Author: Ryan Hill <rchrys.hill@gmail.com>
  *
  * Hadrons is free software: you can redistribute it and/or modify
  * it under the terms of the GNU General Public License as published by
@@ -28,7 +29,8 @@
 #define Hadrons_EigenPack_hpp_
 
 #include <Hadrons/Global.hpp>
-#include <Grid/algorithms/iterative/Deflation.h>
+#include <Hadrons/LatticeUtilities.hpp>
+#include <Grid/algorithms/deflation/Deflation.h>
 #include <Grid/algorithms/iterative/LocalCoherenceLanczos.h>
 
 BEGIN_HADRONS_NAMESPACE
@@ -77,6 +79,8 @@ namespace EigenPackIo
                      ScidacReader &binReader, TIo *ioBuf = nullptr)
     {
         VecRecord vecRecord;
+        bool      cb = false;
+        GridBase  *g = evec.Grid();
 
         LOG(Message) << "Reading eigenvector " << index << std::endl;
         if (ioBuf == nullptr)
@@ -94,14 +98,30 @@ namespace EigenPackIo
                             + " wrong index (expected " + std::to_string(vecRecord.index) 
                             + ")");
         }
+        for (unsigned int mu = 0; mu < g->Dimensions(); ++mu)
+        {
+            cb = cb or (g->CheckerBoarded(mu) != 0);
+        }
+        if (cb)
+        {
+            evec.Checkerboard() = Odd;
+        }
         eval = vecRecord.eval;
+    }
+
+    inline void skipElements(ScidacReader &binReader, const unsigned int n)
+    {
+        for (unsigned int i = 0; i < n; ++i)
+        {
+            binReader.skipScidacFieldRecord();
+        }
     }
 
     template <typename T, typename TIo = T>
     static void readPack(std::vector<T> &evec, std::vector<RealD> &eval,
                          PackRecord &record, const std::string filename, 
-                         const unsigned int size, bool multiFile, 
-                         GridBase *gridIo = nullptr)
+                         const unsigned int ki, const unsigned int kf,
+                         bool multiFile, GridBase *gridIo = nullptr)
     {
         std::unique_ptr<TIo> ioBuf{nullptr};
         ScidacReader         binReader;
@@ -119,12 +139,12 @@ namespace EigenPackIo
         {
             std::string fullFilename;
 
-            for(int k = 0; k < size; ++k) 
+            for(int k = ki; k < kf; ++k) 
             {
                 fullFilename = filename + "/v" + std::to_string(k) + ".bin";
                 binReader.open(fullFilename);
                 readHeader(record, binReader);
-                readElement(evec[k], eval[k], k, binReader, ioBuf.get());
+                readElement(evec[k - ki], eval[k - ki], k, binReader, ioBuf.get());
                 binReader.close();
             }
         }
@@ -132,12 +152,22 @@ namespace EigenPackIo
         {
             binReader.open(filename);
             readHeader(record, binReader);
-            for(int k = 0; k < size; ++k) 
+            skipElements(binReader, ki);
+            for(int k = ki; k < kf; ++k) 
             {
-                readElement(evec[k], eval[k], k, binReader, ioBuf.get());
+                readElement(evec[k - ki], eval[k - ki], k, binReader, ioBuf.get());
             }
             binReader.close();
         }
+    }
+
+    template <typename T, typename TIo = T>
+    static void readPack(std::vector<T> &evec, std::vector<RealD> &eval,
+                         PackRecord &record, const std::string filename, 
+                         const unsigned int size, bool multiFile, 
+                         GridBase *gridIo = nullptr)
+    {
+        readPack<T, TIo>(evec, eval, record, filename, 0, size, multiFile, gridIo);
     }
 
     inline void writeHeader(ScidacWriter &binWriter, PackRecord &record)
@@ -176,8 +206,8 @@ namespace EigenPackIo
     template <typename T, typename TIo = T>
     static void writePack(const std::string filename, std::vector<T> &evec, 
                           std::vector<RealD> &eval, PackRecord &record, 
-                          const unsigned int size, bool multiFile, 
-                          GridBase *gridIo = nullptr)
+                          const unsigned int ki, const unsigned int kf,
+                          bool multiFile, GridBase *gridIo = nullptr)
     {
         GridBase             *grid = evec[0].Grid();
         std::unique_ptr<TIo> ioBuf{nullptr}; 
@@ -198,14 +228,14 @@ namespace EigenPackIo
         {
             std::string fullFilename;
 
-            for(int k = 0; k < size; ++k) 
+            for(int k = ki; k < kf; ++k)
             {
                 fullFilename = filename + "/v" + std::to_string(k) + ".bin";
 
                 makeFileDir(fullFilename, grid);
                 binWriter.open(fullFilename);
                 writeHeader(binWriter, record);
-                writeElement(binWriter, evec[k], eval[k], k, ioBuf.get(), testBuf.get());
+                writeElement(binWriter, evec[k - ki], eval[k - ki], k, ioBuf.get(), testBuf.get());
                 binWriter.close();
             }
         }
@@ -214,12 +244,21 @@ namespace EigenPackIo
             makeFileDir(filename, grid);
             binWriter.open(filename);
             writeHeader(binWriter, record);
-            for(int k = 0; k < size; ++k) 
+            for(int k = ki; k < kf; ++k)
             {
-                writeElement(binWriter, evec[k], eval[k], k, ioBuf.get(), testBuf.get());
+                writeElement(binWriter, evec[k - ki], eval[k - ki], k, ioBuf.get(), testBuf.get());
             }
             binWriter.close();
         }
+    }
+
+    template <typename T, typename TIo = T>
+    static void writePack(const std::string filename, std::vector<T> &evec,
+                          std::vector<RealD> &eval, PackRecord &record,
+                          const unsigned int size, bool multiFile,
+                          GridBase *gridIo = nullptr)
+    {
+        writePack<T, TIo>(filename, evec, eval, record, 0, size, multiFile, gridIo);
     }
 }
 
@@ -257,7 +296,11 @@ public:
     virtual ~EigenPack(void) = default;
 
     EigenPack(const size_t size, GridBase *grid, GridBase *gridIo = nullptr)
-    : BaseEigenPack<F>(size, grid)
+    {
+        init(size, grid, gridIo);
+    }
+
+    void init(const size_t size, GridBase *grid, GridBase *gridIo = nullptr)
     {
         if (typeHash<F>() != typeHash<FIo>())
         {
@@ -267,22 +310,51 @@ public:
                               "I/O type different from vector type but null I/O grid passed");
             }
         }
+        this->resize(size, grid);
         gridIo_ = gridIo;
-    }
+    };
 
     virtual void read(const std::string fileStem, const bool multiFile, const int traj = -1)
     {
         EigenPackIo::readPack<F, FIo>(this->evec, this->eval, this->record, 
                                       evecFilename(fileStem, traj, multiFile), 
                                       this->evec.size(), multiFile, gridIo_);
-        HADRONS_DUMP_EP_METADATA(this->record);
+    }
+
+    virtual void read(const std::string fileStem, const bool multiFile, 
+                      const unsigned int ki, const unsigned kf, const int traj = -1)
+    {
+        EigenPackIo::readPack<F, FIo>(this->evec, this->eval, this->record, 
+                                      evecFilename(fileStem, traj, multiFile), 
+                                      ki, kf, multiFile, gridIo_);
     }
 
     virtual void write(const std::string fileStem, const bool multiFile, const int traj = -1)
     {
+        EigenPackIo::writePack<F, FIo>(evecFilename(fileStem, traj, multiFile),
+                                       this->evec, this->eval, this->record,
+                                       this->evec.size(), multiFile, gridIo_);
+    }
+
+    virtual void write(const std::string fileStem, const bool multiFile,
+                       const unsigned int ki, const unsigned int kf, const int traj = -1)
+    {
         EigenPackIo::writePack<F, FIo>(evecFilename(fileStem, traj, multiFile), 
                                        this->evec, this->eval, this->record, 
-                                       this->evec.size(), multiFile, gridIo_);
+                                       ki, kf, multiFile, gridIo_);
+    }
+
+    template <typename ColourMatrixField>
+    void gaugeTransform(const ColourMatrixField &g)
+    {
+        GridBase          *evGrid = this->evec[0].Grid();
+        ColourMatrixField gExt(evGrid);
+
+        sliceFill(gExt, g, 0, Odd);
+        for (auto &v: this->evec)
+        {
+            v = gExt*v;
+        }
     }
 protected:
     std::string evecFilename(const std::string stem, const int traj, const bool multiFile)
@@ -370,9 +442,21 @@ public:
         readCoarse(fileStem, multiFile, traj);
     }
 
+    virtual void read(const std::string fileStem, const bool multiFile, 
+                      const unsigned int ki, const unsigned kf, const int traj = -1)
+    {
+        HADRONS_ERROR(Implementation, "partial read not supported for CoarseEigenPack");
+    }
+
     void writeFine(const std::string fileStem, const bool multiFile, const int traj = -1)
     {
         EigenPack<FineF, FineFIo>::write(fileStem + "_fine", multiFile, traj);
+    }
+
+    void writeFine(const std::string fileStem, const bool multiFile,
+                   const unsigned int ki, const unsigned int kf, const int traj = -1)
+    {
+        EigenPack<FineF, FineFIo>::write(fileStem + "_fine", multiFile, ki, kf, traj);
     }
 
     void writeCoarse(const std::string fileStem, const bool multiFile, const int traj = -1)
@@ -382,10 +466,25 @@ public:
                                                    evecCoarse.size(), multiFile, gridCoarseIo_);
     }
     
+    void writeCoarse(const std::string fileStem, const bool multiFile,
+                     const unsigned int ki, const unsigned int kf, const int traj = -1)
+    {
+        EigenPackIo::writePack<CoarseF, CoarseFIo>(this->evecFilename(fileStem + "_coarse", traj, multiFile),
+                                                   evecCoarse, evalCoarse, this->record,
+                                                   ki, kf, multiFile, gridCoarseIo_);
+    }
+
     virtual void write(const std::string fileStem, const bool multiFile, const int traj = -1)
     {
         writeFine(fileStem, multiFile, traj);
         writeCoarse(fileStem, multiFile, traj);
+    }
+
+    virtual void write(const std::string fileStem, const bool multiFile,
+                       const unsigned int ki, const unsigned int kf, const int traj = -1)
+    {
+        writeFine(fileStem, multiFile, ki, kf, traj);
+        writeCoarse(fileStem, multiFile, ki, kf, traj);
     }
 private:
     GridBase *gridCoarseIo_;

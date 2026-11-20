@@ -1,7 +1,7 @@
 /*
  * Module.cpp, part of Hadrons (https://github.com/aportelli/Hadrons)
  *
- * Copyright (C) 2015 - 2020
+ * Copyright (C) 2015 - 2023
  *
  * Author: Antonin Portelli <antonin.portelli@me.com>
  *
@@ -41,6 +41,20 @@ ModuleBase::ModuleBase(const std::string name)
 std::string ModuleBase::getName(void) const
 {
     return name_;
+}
+
+// random seed override for testing ////////////////////////////////////////////
+void ModuleBase::seedOverride(const std::string seed)
+{
+    if (!seed.empty())
+    {
+        doSeedOverride_ = true;
+        seedOverride_ = seed;
+    }
+    else
+    {
+        HADRONS_ERROR(Definition, "provided seed is empty");
+    }
 }
 
 // get factory registration name if available //////////////////////////////////
@@ -91,6 +105,25 @@ void ModuleBase::operator()(void)
     generateResultDb();
 }
 
+// get seed ////////////////////////////////////////////////////////////////////
+std::string ModuleBase::getSeed(void)
+{
+    if (doSeedOverride_)
+    {
+        if (seedOverride_.empty())
+        {
+            HADRONS_ERROR(Definition, "seed is empty");
+        }
+        LOG(Warning) << "seed override: DO NOT USE THIS IN PRODUCTION" << std::endl;
+
+        return seedOverride_;
+    }
+    else
+    {
+        return makeSeedString();
+    }
+}
+
 // make module unique string ///////////////////////////////////////////////////
 std::string ModuleBase::makeSeedString(void)
 {
@@ -108,11 +141,12 @@ std::string ModuleBase::makeSeedString(void)
 // get RNGs seeded from module string //////////////////////////////////////////
 GridParallelRNG & ModuleBase::rng4d(void)
 {
-    auto &r = *env().get4dRng();
+    auto &r = *env().get4dRng();    
+    const std::string seed = getSeed();
 
-    if (makeSeedString() != seed_)
+    if (seed != seed_)
     {
-        seed_ = makeSeedString();
+        seed_ = seed;
         LOG(Message) << "Seeding 4D RNG " << &r << " with string '" 
                      << seed_ << "'" << std::endl;
         r.SeedUniqueString(seed_);
@@ -124,11 +158,28 @@ GridParallelRNG & ModuleBase::rng4d(void)
 GridSerialRNG & ModuleBase::rngSerial(void)
 {
     auto &r = *env().getSerialRng();
+    const std::string seed = getSeed();
 
-    if (makeSeedString() != seed_)
+    if (seed != seed_)
     {
-        seed_ = makeSeedString();
+        seed_ = seed;
         LOG(Message) << "Seeding Serial RNG " << &r << " with string '" 
+                     << seed_ << "'" << std::endl;
+        r.SeedUniqueString(seed_);
+    }
+
+    return r;
+}
+
+HadronsSerialRNG & ModuleBase::rngSerialHadrons(void)
+{
+    auto &r = *env().getHadronsSerialRng();
+    const std::string seed = getSeed();
+
+    if (seed != seed_)
+    {
+        seed_ = seed;
+        LOG(Message) << "Seeding Hadrons Serial RNG " << &r << " with string '" 
                      << seed_ << "'" << std::endl;
         r.SeedUniqueString(seed_);
     }

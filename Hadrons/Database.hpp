@@ -1,7 +1,7 @@
 /*
  * Database.hpp, part of Hadrons (https://github.com/aportelli/Hadrons)
  *
- * Copyright (C) 2015 - 2020
+ * Copyright (C) 2015 - 2023
  *
  * Author: Antonin Portelli <antonin.portelli@me.com>
  *
@@ -99,6 +99,7 @@ public:
     template <typename EntryType>
     std::vector<EntryType> getTable(const std::string tableName, const std::string extra = "");
     void insert(const std::string tableName, const SqlEntry &entry, const bool replace = false);
+    void insert(const std::string tableName, const std::vector<const SqlEntry *> &entryPtVec, const bool replace = false);
     // key-value tables interface
     void createKeyValueTable(const std::string tableName);
     std::map<std::string, std::string> getKeyValueTable(const std::string tableName);

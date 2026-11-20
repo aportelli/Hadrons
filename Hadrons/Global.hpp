@@ -1,10 +1,14 @@
 /*
  * Global.hpp, part of Hadrons (https://github.com/aportelli/Hadrons)
  *
- * Copyright (C) 2015 - 2020
+ * Copyright (C) 2015 - 2023
  *
  * Author: Antonin Portelli <antonin.portelli@me.com>
+ * Author: Fabian Joswig <fabian.joswig@ed.ac.uk>
+ * Author: Felix Erben <felix.erben@ed.ac.uk>
  * Author: Peter Boyle <paboyle@ph.ed.ac.uk>
+ * Author: Simon Bürger <simon.buerger@rwth-aachen.de>
+ * Author: felixerben <felix.erben@ed.ac.uk>
  * Author: ferben <ferben@debian.felix.com>
  *
  * Hadrons is free software: you can redistribute it and/or modify
@@ -55,12 +59,13 @@
  * error with GCC 5 (clang & GCC 6 compile fine without it).
  */
 
+#define HADRONS_NAMESPACE Grid::Hadrons
+
 #define BEGIN_HADRONS_NAMESPACE \
-namespace Grid {\
-namespace Hadrons {\
+namespace HADRONS_NAMESPACE {\
 using Grid::operator<<;\
 using Grid::operator>>;
-#define END_HADRONS_NAMESPACE }}
+#define END_HADRONS_NAMESPACE }
 
 #define BEGIN_MODULE_NAMESPACE(name)\
 namespace name {\
@@ -72,12 +77,32 @@ using Grid::operator>>;
 #define _HADRONS_IMPL(impl, sub) impl##sub
 #define HADRONS_IMPL(impl, sub)   _HADRONS_IMPL(impl, sub)
 
+typedef Grid::WilsonImpl<Grid::vComplex, 
+                         Grid::FundamentalRep<1,Grid::GroupName::SU>, 
+                         Grid::CoeffReal> LeptonWilsonImplR;
+typedef Grid::WilsonImpl<Grid::vComplexF, 
+                         Grid::FundamentalRep<1,Grid::GroupName::SU>, 
+                         Grid::CoeffReal> LeptonWilsonImplF;
+typedef Grid::WilsonImpl<Grid::vComplexD, 
+                         Grid::FundamentalRep<1,Grid::GroupName::SU>, 
+                         Grid::CoeffReal> LeptonWilsonImplD;
+typedef Grid::PeriodicGaugeImpl<Grid::GaugeImplTypes<Grid::vComplex, 1, 12, Grid::SU<1>>> PeriodicGImplU1;
+typedef Grid::PeriodicGaugeImpl<Grid::GaugeImplTypes<Grid::vComplexF, 1, 12, Grid::SU<1>>> PeriodicGImplU1F;
+typedef Grid::PeriodicGaugeImpl<Grid::GaugeImplTypes<Grid::vComplexD, 1, 12, Grid::SU<1>>> PeriodicGImplU1D;
+
 #ifndef FIMPLBASE
 #define FIMPLBASE WilsonImpl
 #endif
 #define FIMPL  HADRONS_IMPL(FIMPLBASE, R)
 #define FIMPLF HADRONS_IMPL(FIMPLBASE, F)
 #define FIMPLD HADRONS_IMPL(FIMPLBASE, D)
+
+#ifndef LIMPLBASE
+#define LIMPLBASE LeptonWilsonImpl
+#endif
+#define LIMPL  HADRONS_IMPL(LIMPLBASE, R)
+#define LIMPLF HADRONS_IMPL(LIMPLBASE, F)
+#define LIMPLD HADRONS_IMPL(LIMPLBASE, D)
 
 #ifndef ZFIMPLBASE
 #define ZFIMPLBASE ZWilsonImpl
@@ -111,6 +136,12 @@ typedef typename Impl::ComplexField                  ComplexField##suffix;\
 typedef std::vector<SitePropagator##suffix>          SlicedPropagator##suffix;\
 typedef std::vector<typename ComplexField##suffix::vector_object::scalar_object> SlicedComplex##suffix;
 
+template <typename FImpl>
+using SpinMatrixField = Lattice<iSpinMatrix<typename FImpl::Simd>>;
+
+template <typename FImpl>
+using ColourVectorField = Lattice<iColourVector<typename FImpl::Simd>>;
+
 #define FERM_TYPE_ALIASES(FImpl, suffix)\
 BASIC_TYPE_ALIASES(FImpl, suffix);\
 typedef FermionOperator<FImpl>                     FMat##suffix;\
@@ -121,16 +152,30 @@ typedef LinearOperatorBase<FermionField##suffix>   FBaseOp##suffix;\
 typedef NonHermitianLinearOperator<FMat##suffix, FermionField##suffix>   FOp##suffix;\
 typedef MdagMLinearOperator<FMat##suffix, FermionField##suffix>   FHermOp##suffix;\
 typedef HADRONS_DEFAULT_SCHUR_OP<FMat##suffix, FermionField##suffix> FSchurOp##suffix;\
+typedef HADRONS_DEFAULT_NON_HERMITIAN_SCHUR_OP<FMat##suffix, FermionField##suffix> FNonHermitianSchurOp##suffix;\
 typedef Lattice<iSpinMatrix<typename FImpl::Simd>> SpinMatrixField##suffix;\
 typedef Lattice<iColourVector<typename FImpl::Simd>> ColourVectorField##suffix;\
-typedef Lattice<iColourMatrix<typename FImpl::Simd>> ColourMatrixField##suffix;
+typedef Lattice<iColourMatrix<typename FImpl::Simd>> ColourMatrixField##suffix;\
+typedef typename PropagatorField##suffix::vector_object::scalar_object    SpinColourMatrixScalar##suffix;\
+typedef Lattice<iSpinColourSpinColourMatrix<typename FImpl::Simd>> SpinColourSpinColourMatrixField##suffix;
 
+// hacky compile-time sqrt to get number of colours
+// likely bad for large N
+template <std::size_t N, std::size_t I = 1>
+struct ct_sqrt : std::integral_constant<std::size_t, (I*I<N) ? ct_sqrt<N, I+1>::value : I> {};
+
+template <std::size_t N>
+struct ct_sqrt<N, N> : std::integral_constant<std::size_t, N> {};
+
+// very hacky way to get the gauge group
+// TODO: change when Grid #369 is merged
 #define GAUGE_TYPE_ALIASES(GImpl, suffix)\
 typedef typename GImpl::GaugeField GaugeField##suffix;\
-typedef typename GImpl::GaugeLinkField GaugeLinkField##suffix;
+typedef typename GImpl::GaugeLinkField GaugeLinkField##suffix;\
+typedef typename Grid::SU<ct_sqrt<sizeof(typename GaugeLinkField::scalar_object)/sizeof(typename GImpl::Scalar)>::value> Group;
 
 #define SOLVER_TYPE_ALIASES(FImpl, suffix)\
-typedef Solver<FImpl> Solver##suffix;
+typedef Hadrons::Solver<FImpl> Solver##suffix;
 
 #define SINK_TYPE_ALIASES(suffix)\
 typedef std::function<SlicedPropagator##suffix\
@@ -234,6 +279,15 @@ std::string typeName(void)
     return typeName(typeIdPt<T>());
 }
 
+// test if string is white-space separated vector
+// return false with just one element
+// fragile... will be better with JSON inputs and proper array support
+template <typename T>
+bool isVector(const std::string s)
+{
+    return (strToVec<T>(s).size() > 1);
+}
+
 // default writers/readers
 extern const std::string resultFileExt;
 
@@ -246,7 +300,6 @@ typedef XmlWriter ResultWriter;
 #endif
 
 // recursive mkdir
-#define MAX_PATH_LENGTH 512u
 int         mkdir(const std::string dirName);
 std::string basename(const std::string &s);
 std::string dirname(const std::string &s);
@@ -259,9 +312,15 @@ void        makeFileDir(const std::string filename, GridBase *g = nullptr);
 #define _HADRONS_SCHUR_OP_(conv) Schur##conv##Operator
 #define HADRONS_SCHUR_OP(conv) _HADRONS_SCHUR_OP_(conv)
 #define HADRONS_DEFAULT_SCHUR_OP HADRONS_SCHUR_OP(HADRONS_DEFAULT_SCHUR)
+#define _HADRONS_NON_HERMITIAN_SCHUR_OP_(conv) NonHermitianSchur##conv##Operator
+#define HADRONS_NON_HERMITIAN_SCHUR_OP(conv) _HADRONS_NON_HERMITIAN_SCHUR_OP_(conv)
+#define HADRONS_DEFAULT_NON_HERMITIAN_SCHUR_OP HADRONS_NON_HERMITIAN_SCHUR_OP(HADRONS_DEFAULT_SCHUR)
 #define _HADRONS_SCHUR_SOLVE_(conv) SchurRedBlack##conv##Solve
 #define HADRONS_SCHUR_SOLVE(conv) _HADRONS_SCHUR_SOLVE_(conv)
 #define HADRONS_DEFAULT_SCHUR_SOLVE HADRONS_SCHUR_SOLVE(HADRONS_DEFAULT_SCHUR)
+#define _HADRONS_NON_HERMITIAN_SCHUR_SOLVE_(conv) NonHermitianSchurRedBlack##conv##Solve
+#define HADRONS_NON_HERMITIAN_SCHUR_SOLVE(conv) _HADRONS_NON_HERMITIAN_SCHUR_SOLVE_(conv)
+#define HADRONS_DEFAULT_NON_HERMITIAN_SCHUR_SOLVE HADRONS_NON_HERMITIAN_SCHUR_SOLVE(HADRONS_DEFAULT_SCHUR)
 #define _HADRONS_SCHUR_A2A_(conv) A2AVectorsSchur##conv
 #define HADRONS_SCHUR_A2A(conv) _HADRONS_SCHUR_A2A_(conv)
 #define HADRONS_DEFAULT_SCHUR_A2A HADRONS_SCHUR_A2A(HADRONS_DEFAULT_SCHUR)
@@ -271,6 +330,7 @@ void        makeFileDir(const std::string filename, GridBase *g = nullptr);
 #define HADRONS_STR(x) _HADRONS_STR(x)
 
 // pretty print time profile
+std::string timeString(const GridTime t);
 void printTimeProfile(const std::map<std::string, GridTime> &timing, GridTime total);
 
 // token replacement utility

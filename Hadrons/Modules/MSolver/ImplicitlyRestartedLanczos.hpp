@@ -1,3 +1,29 @@
+/*
+ * ImplicitlyRestartedLanczos.hpp, part of Hadrons (https://github.com/aportelli/Hadrons)
+ *
+ * Copyright (C) 2015 - 2023
+ *
+ * Author: Antonin Portelli <antonin.portelli@me.com>
+ * Author: Raoul Hodgson <raoul.hodgson@ed.ac.uk>
+ *
+ * Hadrons is free software: you can redistribute it and/or modify
+ * it under the terms of the GNU General Public License as published by
+ * the Free Software Foundation, either version 2 of the License, or
+ * (at your option) any later version.
+ *
+ * Hadrons is distributed in the hope that it will be useful,
+ * but WITHOUT ANY WARRANTY; without even the implied warranty of
+ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+ * GNU General Public License for more details.
+ *
+ * You should have received a copy of the GNU General Public License
+ * along with Hadrons.  If not, see <http://www.gnu.org/licenses/>.
+ *
+ * See the full license in the file "LICENSE" in the top level distribution 
+ * directory.
+ */
+
+/*  END LEGAL */
 #ifndef Hadrons_MSolver_ImplicitlyRestartedLanczos_hpp_
 #define Hadrons_MSolver_ImplicitlyRestartedLanczos_hpp_
 
@@ -83,11 +109,13 @@ void TImplicitlyRestartedLanczos<Field, FieldIo>::setup(void)
                  << " operator '" << par().op << "' (" << par().lanczosParams.Nstop
                  << " eigenvectors)..." << std::endl;
 
-    GridBase     *grid = nullptr, *gridIo = nullptr;
+    GridBase     *grid = nullptr, *gridIo = nullptr, *full_grid = nullptr;
     unsigned int Ls = env().getObjectLs(par().op);
     auto &op = envGet(Op, par().op);
 
     grid = getGrid<Field>(par().redBlack, Ls);
+    full_grid = getGrid<Field>(false, Ls);
+    
     if (typeHash<Field>() != typeHash<FieldIo>())
     {
         gridIo = getGrid<FieldIo>(par().redBlack, Ls);
@@ -105,6 +133,7 @@ void TImplicitlyRestartedLanczos<Field, FieldIo>::setup(void)
         par().lanczosParams.resid, par().lanczosParams.MaxIt, par().lanczosParams.betastp, 
         par().lanczosParams.MinRes);
     envTmp(Field, "src", Ls, grid);
+    envTmp(Field, "full_src", Ls, full_grid);
 }
 
 // execution ///////////////////////////////////////////////////////////////////
@@ -113,7 +142,8 @@ void TImplicitlyRestartedLanczos<Field, FieldIo>::execute(void)
 {
     int          nconv;
     auto         &epack = envGetDerived(BasePack, Pack, getName());
-    GridBase     *grid = nullptr, *gridIo = nullptr;
+    GridBase     *grid = nullptr;
+    [[maybe_unused]] GridBase *gridIo = nullptr;
     unsigned int Ls = env().getObjectLs(par().op);
     
     envGetTmp(ImplicitlyRestartedLanczos<Field>, irl);
@@ -124,11 +154,20 @@ void TImplicitlyRestartedLanczos<Field, FieldIo>::execute(void)
     {
         gridIo = getGrid<FieldIo>(par().redBlack, Ls);
     }
-    gaussian(rng4d(), src);
+
     if (par().redBlack)
     {
-        src.Checkerboard() = Odd;
+        //For half-grid sources we cannot use the 4D rng for 5D fields because Grid internally creates and fills a full-grid field from the RNG's 4D grid and then pulls out the
+        //appropriate checkerboard, but this operation fails because the RNG's grid and the destination grid have different dimension. We can work around that by filling a full-grid 5D
+        //temporary then picking the checkerboard ourselves
+        envGetTmp(Field, full_src);
+        gaussian(rng4d(), full_src);
+	pickCheckerboard(Odd, src, full_src);
+    }else{
+        //For full-grid sources we can use the 4D RNG even for 5D fields; it will use the same random number for all s-slices
+        gaussian(rng4d(), src);
     }
+    
     irl.calc(epack.eval, epack.evec, src, nconv, false);
     epack.eval.resize(par().lanczosParams.Nstop);
     epack.evec.resize(par().lanczosParams.Nstop, grid);

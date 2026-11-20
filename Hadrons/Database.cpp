@@ -1,7 +1,7 @@
 /*
  * Database.cpp, part of Hadrons (https://github.com/aportelli/Hadrons)
  *
- * Copyright (C) 2015 - 2020
+ * Copyright (C) 2015 - 2023
  *
  * Author: Antonin Portelli <antonin.portelli@me.com>
  *
@@ -31,7 +31,11 @@
 #endif
 
 #ifndef HADRONS_SQLITE_BUSY_TIMEOUT
-#define HADRONS_SQLITE_BUSY_TIMEOUT 1000
+#define HADRONS_SQLITE_BUSY_TIMEOUT 2000
+#endif
+
+#ifndef HADRONS_SQLITE_RANDOM_WAIT
+#define HADRONS_SQLITE_RANDOM_WAIT 2000
 #endif
 
 using namespace Grid;
@@ -242,9 +246,10 @@ QueryResult Database::execute(const std::string query)
             if (RETRY_STATUSES)
             {
                 LOG(Warning) << "Database '" << filename_ << "' cannot be accessed (SQLite status " 
-                             << status << "), randomly retrying in less than 100 ms" << std::endl;
+                             << status << "), randomly retrying in less than " 
+                             << HADRONS_SQLITE_RANDOM_WAIT << " ms" << std::endl;
                 LOG(Debug) << "Query: '" << query << "'" << std::endl;
-                randomWait(100, grid_);
+                randomWait(HADRONS_SQLITE_RANDOM_WAIT, grid_);
             }
         } while (RETRY_STATUSES and (attempt > 0));
         if (errBuf != nullptr)
@@ -290,11 +295,23 @@ QueryResult Database::getTable(const std::string tableName, const std::string ex
 
 void Database::insert(const std::string tableName, const SqlEntry &entry, const bool replace)
 {
+    std::vector<const SqlEntry *> entryPtVec;
+
+    entryPtVec.push_back(&entry);
+    insert(tableName, entryPtVec, replace);
+}
+
+void Database::insert(const std::string tableName, const std::vector<const SqlEntry *> &entryPtVec, const bool replace)
+{
     std::string query;
 
     query += (replace ? "REPLACE" : "INSERT");
-    query += " INTO \"" + tableName + "\" VALUES(";
-    query += entry.sqlInsert() + ");";
+    query += " INTO \"" + tableName + "\" VALUES";
+    for (unsigned int i = 0; i < entryPtVec.size() - 1; ++i)
+    {
+        query += " (" + entryPtVec[i]->sqlInsert() + "),";
+    }
+    query += " (" + entryPtVec.back()->sqlInsert() + ");";
     execute(query);
 }
 

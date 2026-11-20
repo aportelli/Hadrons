@@ -1,9 +1,11 @@
 /*
  * Bilinear.cpp, part of Hadrons (https://github.com/aportelli/Hadrons)
  *
- * Copyright (C) 2015 - 2020
+ * Copyright (C) 2015 - 2023
  *
  * Author: Antonin Portelli <antonin.portelli@me.com>
+ * Author: Fabian Joswig <fabian.joswig@ed.ac.uk>
+ * Author: Felix Erben <felix.erben@ed.ac.uk>
  *
  * Hadrons is free software: you can redistribute it and/or modify
  * it under the terms of the GNU General Public License as published by
@@ -29,5 +31,5 @@ using namespace Grid;
 using namespace Hadrons;
 using namespace MNPR;
 
-template class Grid::Hadrons::MNPR::TBilinear<FIMPL,FIMPL>;
+template class HADRONS_NAMESPACE::MNPR::TBilinear<FIMPL>;
 

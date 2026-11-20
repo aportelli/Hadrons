@@ -1,7 +1,7 @@
 /*
  * RandomField.hpp, part of Hadrons (https://github.com/aportelli/Hadrons)
  *
- * Copyright (C) 2015 - 2020
+ * Copyright (C) 2015 - 2023
  *
  * Author: Antonin Portelli <antonin.portelli@me.com>
  *
@@ -33,7 +33,7 @@
 BEGIN_HADRONS_NAMESPACE
 
 /******************************************************************************
- *                         RandomField                                 *
+ *                    Generate a single random field                          *
  ******************************************************************************/
 BEGIN_MODULE_NAMESPACE(MUtilities)
 
@@ -64,9 +64,10 @@ public:
 MODULE_REGISTER_TMP(RandomPropagator, TRandomField<FIMPL::PropagatorField>, MUtilities);
 MODULE_REGISTER_TMP(RandomFermion, TRandomField<FIMPL::FermionField>, MUtilities);
 MODULE_REGISTER_TMP(RandomComplex, TRandomField<FIMPL::ComplexField>, MUtilities);
+MODULE_REGISTER_TMP(RandomColourMatrix, TRandomField<GIMPL::GaugeLinkField>, MUtilities);
 
 /******************************************************************************
- *                 TRandomField implementation                             *
+ *                    TRandomField implementation                             *
  ******************************************************************************/
 // constructor /////////////////////////////////////////////////////////////////
 template <typename Field>

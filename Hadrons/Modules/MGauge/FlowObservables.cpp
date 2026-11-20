@@ -1,9 +1,10 @@
 /*
- * Amputate.cpp, part of Hadrons (https://github.com/aportelli/Hadrons)
+ * FlowObservables.cpp, part of Hadrons (https://github.com/aportelli/Hadrons)
  *
- * Copyright (C) 2015 - 2020
+ * Copyright (C) 2015 - 2023
  *
  * Author: Antonin Portelli <antonin.portelli@me.com>
+ * Author: Fabian Joswig <fabian.joswig@ed.ac.uk>
  *
  * Hadrons is free software: you can redistribute it and/or modify
  * it under the terms of the GNU General Public License as published by
@@ -23,11 +24,10 @@
  */
 
 /*  END LEGAL */
-#include <Hadrons/Modules/MNPR/Amputate.hpp>
+#include <Hadrons/Modules/MGauge/FlowObservables.hpp>
 
 using namespace Grid;
 using namespace Hadrons;
-using namespace MNPR;
+using namespace MGauge;
 
-template class Grid::Hadrons::MNPR::TAmputate<FIMPL,FIMPL>;
-
+template class HADRONS_NAMESPACE::MGauge::TFlowObservables<GIMPL>;

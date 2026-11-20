@@ -1,7 +1,7 @@
 /*
  * Environment.cpp, part of Hadrons (https://github.com/aportelli/Hadrons)
  *
- * Copyright (C) 2015 - 2020
+ * Copyright (C) 2015 - 2023
  *
  * Author: Antonin Portelli <antonin.portelli@me.com>
  *
@@ -25,11 +25,11 @@
 /*  END LEGAL */
 
 #include <Hadrons/Environment.hpp>
+#include <Hadrons/Graph.hpp>
 #include <Hadrons/Module.hpp>
 #include <Hadrons/ModuleFactory.hpp>
 
 using namespace Grid;
- 
 using namespace Hadrons;
 
 #define ERROR_NO_ADDRESS(address)\
@@ -41,6 +41,8 @@ HADRONS_ERROR_REF(ObjectDefinition, "no object with address " + std::to_string(a
 // constructor /////////////////////////////////////////////////////////////////
 Environment::Environment(void)
 {
+    Coordinate mask;
+
     dim_ = GridDefaultLatt().toVector();
     nd_  = dim_.size();
     vol_ = 1.;
@@ -48,9 +50,93 @@ Environment::Environment(void)
     {
         vol_ *= d;
     }
+    const char *maskEnv = std::getenv("HADRONS_SIMD_MASK");
+    const char *orderEnv = std::getenv("HADRONS_SIMD_REVERSE");
+    if (maskEnv)
+    {
+        std::string buf = maskEnv;
+
+        GridCmdOptionIntVector(buf, mask);
+        LOG(Message) << "Custom SIMD mask from HADRONS_SIMD_MASK (" << buf << ")" 
+                     << std::endl;
+    }
+    else
+    {
+        mask.resize(0);
+        for (auto d: dim_)
+        {
+            mask.push_back(1);
+        }
+    }
+    if (mask.size() != nd_)
+    {
+        HADRONS_ERROR(Size, "SIMD mask has wrong size (expected" + std::to_string(nd_) 
+            +  ", got " + std::to_string(mask.size()) + ")");
+    }
+    simdMask_.resize(nd_);
+    for (unsigned int mu = 0; mu < nd_; ++mu)
+    {
+        simdMask_[mu] = (mask[mu] != 0);
+    }
+    if (orderEnv)
+    {
+        LOG(Message) << "Reverse SIMD mask triggered by HADRONS_SIMD_REVERSE" << std::endl;
+        simdReverse_ = true;   
+    }
 }
 
 // grids ///////////////////////////////////////////////////////////////////////
+Coordinate Environment::simdDecomposition(const unsigned int nd, const unsigned int nSimd)
+{
+    Coordinate layout(nd);
+    int nn = nSimd;
+    auto addDirection = [&layout, &nn, this](const unsigned int mu)
+    {
+        if ((nn >= 2) && (mu < simdMask_.size()))
+        {
+            if (simdMask_[mu])
+            {
+                layout[mu] *= 2;
+                nn /= 2;
+            }
+        }
+    };
+
+    if (nSimd > 1)
+    {
+        bool maskValid = false;
+
+        for (auto d: simdMask_) { maskValid = maskValid || simdMask_[d];}
+        if (!maskValid)
+        {
+            HADRONS_ERROR(Size, "SIMD mask invalid");
+        }
+    }
+    for (unsigned int mu = 0; mu < nd; ++mu)
+    {
+        layout[mu] = 1;
+    }
+    while (nn > 1)
+    {
+        if (!simdReverse_)
+        {
+            for (int mu = nd - 1; mu >= 0; --mu)
+            {
+                addDirection(mu);
+            }
+        }
+        else
+        {
+            for (unsigned int mu = 0; mu < nd; ++mu)
+            {
+                addDirection(mu);
+            }
+        }
+    }
+
+    return layout;
+}
+
 unsigned int Environment::getNd(void) const
 {
     return nd_;
@@ -92,6 +178,16 @@ GridSerialRNG * Environment::getSerialRng(void)
     return rngSerial_.get();
 }
 
+HadronsSerialRNG * Environment::getHadronsSerialRng(void)
+{
+    if (rngSerialHadrons_ == nullptr)
+    {
+        rngSerialHadrons_.reset(new HadronsSerialRNG());
+    }
+
+    return rngSerialHadrons_.get();
+}
+
 // general memory management ///////////////////////////////////////////////////
 void Environment::addObject(const std::string name, const int moduleAddress)
 {
@@ -131,6 +227,76 @@ void Environment::setObjectModule(const unsigned int objAddress,
     if (hasObject(objAddress))
     {
         object_[objAddress].module = modAddress;
+    }
+    else
+    {
+        ERROR_NO_ADDRESS(objAddress);
+    }
+}
+
+void Environment::addObjectDependency(const unsigned int objAddress,
+                                      const unsigned int depAddress)
+{
+    if (objAddress == depAddress)
+    {
+        HADRONS_ERROR(Logic, "cannot make an object depending on itself");
+    }
+    if (hasObject(objAddress) and hasObject(depAddress))
+    {
+        object_[objAddress].dependency.insert(depAddress);
+    }
+    else if (!hasObject(objAddress))
+    {
+        ERROR_NO_ADDRESS(objAddress);
+    }
+    else
+    {
+        ERROR_NO_ADDRESS(depAddress);
+    }
+}
+
+void Environment::removeObjectDependency(const unsigned int objAddress,
+                                         const unsigned int depAddress)
+{
+    if (hasObject(objAddress))
+    {
+        auto &dep = object_[objAddress].dependency;
+        auto it   = dep.find(depAddress);
+
+        if (it != dep.end())
+        {
+            dep.erase(it);
+        }
+        else
+        {
+            HADRONS_ERROR(Definition, "object with address "
+                          + std::to_string(objAddress) + " does not depend "
+                          + "on object with address " + std::to_string(depAddress));
+        }
+    }
+}
+
+const std::set<unsigned int> &Environment::getObjectDependencies(const unsigned int objAddress) const
+{
+    if (hasObject(objAddress))
+    {
+        return object_[objAddress].dependency;
+    }
+    else
+    {
+        ERROR_NO_ADDRESS(objAddress);
+    }
+}
+
+bool Environment::hasDependency(const unsigned int objAddress,
+                                const unsigned int depAddress) const
+{
+    if (hasObject(objAddress))
+    {
+        auto &dep = object_[objAddress].dependency;
+        auto it   = dep.find(depAddress);
+
+        return (it != dep.end());
     }
     else
     {
@@ -341,27 +507,73 @@ Environment::Size Environment::getTotalSize(void) const
     return size;
 }
 
-void Environment::freeObject(const unsigned int address)
+void Environment::freeObject(const unsigned int address, const bool recursive)
 {
-    if (hasCreatedObject(address))
+    if (hasObject(address))
     {
-        LOG(Message) << "Destroying object '" << object_[address].name
-                     << "'" << std::endl;
+        if (hasCreatedObject(address))
+        {
+            LOG(Message) << "Destroying object '" << object_[address].name
+                         << "'" << std::endl;
+            for (auto &a: object_[address].dependency)
+            {
+                if (hasCreatedObject(a))
+                {
+                    if (recursive)
+                    {
+                        freeObject(a, recursive);
+                    }
+                    else
+                    {
+                        HADRONS_ERROR(Logic, "Object '" + object_[address].name + "' cannot be destroyed " +
+                                      "because '" + object_[a].name + "' depends on it");
+                    }
+                }
+            }
+        }
+        object_[address].size = 0;
+        object_[address].data.reset(nullptr);
     }
-    object_[address].size = 0;
-    object_[address].data.reset(nullptr);
+    else
+    {
+        ERROR_NO_ADDRESS(address);
+    }
 }
 
-void Environment::freeObject(const std::string name)
+void Environment::freeObject(const std::string name, const bool recursive)
 {
-    freeObject(getObjectAddress(name));
+    freeObject(getObjectAddress(name), recursive);
+}
+
+void Environment::freeSet(const std::set<unsigned int> &objects)
+{
+    // build object dependency graph from the set
+    Graph<unsigned int> graph;
+
+    for (auto &a: objects)
+    {
+        graph.addVertex(a);
+    }
+    for (auto &a: objects)
+    for (auto &d: getObjectDependencies(a))
+    {
+        graph.addEdge(d, a);
+    }
+
+    // free object in topological order to avoid triggering dependency errors
+    std::vector<unsigned int> sorted = graph.topoSort();
+
+    for (auto &a: sorted)
+    {
+        freeObject(a);
+    }
 }
 
 void Environment::freeAll(void)
 {
     for (unsigned int i = 0; i < object_.size(); ++i)
     {
-        freeObject(i);
+        freeObject(i, true);
     }
 }
 

@@ -1,19 +1,20 @@
-AM_CXXFLAGS += -I$(top_srcdir)
-
+AM_CXXFLAGS += -I$(top_srcdir) 
+AM_CFLAGS += -DSQLITE_ENABLE_MATH_FUNCTIONS
 lib_LIBRARIES = libHadrons.a
 
 include modules.inc
 
 libHadrons_a_SOURCES = \
 	sqlite/sqlite3.c    \
-  Application.cpp     \
+ 	Application.cpp     \
 	Database.cpp        \
 	DWT_filters.cpp     \
-  Environment.cpp     \
+ 	Environment.cpp     \
 	Exceptions.cpp      \
-  Global.cpp          \
+ 	Global.cpp          \
+	LeptonImpl.cpp      \
 	StatLogger.cpp      \
-  Module.cpp		      \
+ 	Module.cpp		      \
 	TimerArray.cpp      \
 	VirtualMachine.cpp  \
 	$(modules_cpp)
@@ -31,20 +32,25 @@ nobase_libHadrons_a_HEADERS = \
 	DistilMatrix.hpp          \
 	DistillationVectors.hpp   \
 	EigenPack.hpp             \
+	EmField.hpp               \
 	Environment.hpp           \
 	Exceptions.hpp            \
 	Factory.hpp               \
 	FieldIo.hpp               \
+	FieldIoSharded.hpp        \
 	GeneticScheduler.hpp      \
 	Global.hpp                \
 	Graph.hpp                 \
-	StatLogger.hpp            \
+	LatticeUtilities.hpp      \
 	Module.hpp                \
 	Modules.hpp               \
 	ModuleFactory.hpp         \
-  NamedTensor.hpp           \
+	NamedTensor.hpp           \
+	Random.hpp                \
+	Serialization.hpp         \
 	Solver.hpp                \
 	SqlEntry.hpp              \
+	StatLogger.hpp            \
 	TimerArray.hpp            \
 	VirtualMachine.hpp        \
 	sqlite/sqlite3.h          \
