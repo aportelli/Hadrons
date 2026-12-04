@@ -124,7 +124,7 @@ void TSpectrum<Field, GImpl>::setup(void)
     auto &U  = envGet(GaugeField, par().gauge);
     envTmp(CDwt, "dwt", 1, wt.getGrid(), *DwtFilters::fromName.at(par().filter), 
            U, par().maxLevel);
-    envTmpLat(Field, "rec");
+    envTmpLat(Field, "tmp");
     envTmpLat(Field, "diff");
     if (!par().compressedPack.empty())
     {
@@ -144,7 +144,7 @@ void TSpectrum<Field, GImpl>::execute(void)
     
     envGetTmp(Wt, wt);
     envGetTmp(CDwt, dwt);
-    envGetTmp(Field, rec);
+    envGetTmp(Field, tmp);
     envGetTmp(Field, diff);
     for (unsigned int mu = 0; mu < nd; ++mu)
     {
@@ -178,13 +178,7 @@ void TSpectrum<Field, GImpl>::execute(void)
 
             for (unsigned int j = 1; j < wt(0).size(); ++j)
             {
-                size_t numHigh = 0;
-
-                for(size_t k = 0; k < CHAR_BIT * sizeof(j); ++k)
-                {
-                if ((j & (1 << k)) != 0)
-                    ++numHigh;
-                }
+                unsigned int numHigh = std::bitset<CHAR_BIT*sizeof(j)>(j).count();
 
                 LOG(Message) << j << " " << numHigh << std::endl;
                 if (numHigh >= par().compCut)
@@ -193,9 +187,6 @@ void TSpectrum<Field, GImpl>::execute(void)
                 }
             }
             dwt.backward(pack.evec[i], wt);
-
-            Field diff(getGrid<Field>()), tmp(getGrid<Field>());
-
             diff = pack.evec[i] - field.evec[i];
             LOG(Message) << "norm2 diff= " << norm2(diff) << std::endl;
             op.HermOp(field.evec[i], tmp);

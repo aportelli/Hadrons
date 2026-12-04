@@ -18,6 +18,11 @@ namespace DwtFilters
     extern DwtFilter db4;
     extern DwtFilter db5;
     extern DwtFilter db6;
+    extern DwtFilter db7;
+    extern DwtFilter db8;
+    extern DwtFilter db10;
+    extern DwtFilter coif2;
+    extern DwtFilter coif3;
     extern DwtFilter bior13;
     extern DwtFilter bior15;
     extern DwtFilter bior22;

@@ -82,13 +82,14 @@ public:
                                    const unsigned int n = 2);
     static GridBase * coarsenGrid(GridBase * g, const unsigned int level = 1);
 private:
-    // transform elementary step, component i in direction mu
-    virtual void forwardStep(std::vector<Field> &out, const std::vector<Field> &in, 
-                             const unsigned int mu, const unsigned int i, 
-                             const unsigned l) = 0;
-    virtual void backwardStep(std::vector<Field> &out, const std::vector<Field> &in, 
-                              const unsigned int mu, const unsigned int i, 
-                              const unsigned l) = 0;
+    // single-level backward, with optional replacement of the low component
+    void backward(Field &out, const typename LatticeWt<Field>::WtLevel &in,
+                  const Field *low);
+    // transform elementary step in direction mu
+    virtual void forwardStep(Field &outL, Field &outH, const Field &in,
+                             const unsigned int mu, const unsigned l) = 0;
+    virtual void backwardStep(Field &out, const Field &inL, const Field &inH,
+                              const unsigned int mu, const unsigned l) = 0;
     // create all the intermediate grids and buffers
     void makeGrids(void);
     void makeBuffers(void);
@@ -112,20 +113,28 @@ class Dwt: public DwtBase<Field>
 public:
     // reuse base class constructor
     using DwtBase<Field>::DwtBase;
-    // filter convolution
-    void filterConvolution(Field &out, const Field &in, 
-                           const std::vector<Real> &filter,
+    // filter convolution, low and high filters share the shifts of in
+    void filterConvolution(Field &outL, Field &outH, const Field &in,
+                           const std::vector<Real> &filterL,
+                           const std::vector<Real> &filterH,
                            const unsigned int dir, const int offset);
+    // sum of the convolutions of inL and inH, sharing the shifts (Horner scheme)
+    void filterConvolutionSum(Field &out, const Field &inL, const Field &inH,
+                              const std::vector<Real> &filterL,
+                              const std::vector<Real> &filterH,
+                              const unsigned int dir, const int offset);
     // transform
-    void forwardOp(Field &out, const Field &in, 
-                     const std::vector<Real> &filter, const unsigned int dir);
-    void backwardOp(Field &out, const Field &in, 
-                    const std::vector<Real> &filter, const unsigned int dir);
+    void forwardOp(Field &outL, Field &outH, const Field &in,
+                   const std::vector<Real> &filterL,
+                   const std::vector<Real> &filterH, const unsigned int dir);
+    void backwardOp(Field &out, const Field &inL, const Field &inH,
+                    const std::vector<Real> &filterL,
+                    const std::vector<Real> &filterH, const unsigned int dir);
 private:
-    virtual void forwardStep(std::vector<Field> &out, const std::vector<Field> &in, 
-                             const unsigned int mu, const unsigned int i, const unsigned l);
-    virtual void backwardStep(std::vector<Field> &out, const std::vector<Field> &in, 
-                              const unsigned int mu, const unsigned int i, const unsigned l);
+    virtual void forwardStep(Field &outL, Field &outH, const Field &in,
+                             const unsigned int mu, const unsigned l);
+    virtual void backwardStep(Field &out, const Field &inL, const Field &inH,
+                              const unsigned int mu, const unsigned l);
 };
 
 // Gauge-covariant DWT /////////////////////////////////////////////////////////
@@ -139,29 +148,42 @@ public:
     // constructor
     CovariantDwt(std::vector<GridBase *> gLevel, const DwtFilter &filter, 
                  const GaugeField &U, const unsigned int level = 1);
-    // filter convolution
-    void filterConvolution(Field &out, const Field &in, const GaugeLinkField &U,
-                           const std::vector<Real> &filter,
+    // filter convolution, low and high filters share the shifts of in
+    void filterConvolution(Field &outL, Field &outH, const Field &in,
+                           const GaugeLinkField &Umu,
+                           const std::vector<Real> &filterL,
+                           const std::vector<Real> &filterH,
                            const unsigned int dir, const int offset);
+    // sum of the convolutions of inL and inH, sharing the shifts (Horner scheme)
+    void filterConvolutionSum(Field &out, const Field &inL, const Field &inH,
+                              const GaugeLinkField &Umu,
+                              const std::vector<Real> &filterL,
+                              const std::vector<Real> &filterH,
+                              const unsigned int dir, const int offset);
     // transform
-    void forwardOp(Field &out, const Field &in, const GaugeLinkField &Umu,
-                   const std::vector<Real> &filter, const unsigned int dir);
-    void backwardOp(Field &out, const Field &in, const GaugeLinkField &Umu,
-                    const std::vector<Real> &filter, const unsigned int dir);
+    void forwardOp(Field &outL, Field &outH, const Field &in,
+                   const GaugeLinkField &Umu,
+                   const std::vector<Real> &filterL,
+                   const std::vector<Real> &filterH, const unsigned int dir);
+    void backwardOp(Field &out, const Field &inL, const Field &inH,
+                    const GaugeLinkField &Umu,
+                    const std::vector<Real> &filterL,
+                    const std::vector<Real> &filterH, const unsigned int dir);
     // block gauge in direction mu
     static void gaugeBlock(GaugeField &out, const GaugeField &in, const unsigned int mu);
 private:
-    virtual void forwardStep(std::vector<Field> &out, const std::vector<Field> &in, 
-                             const unsigned int mu, const unsigned int i, const unsigned l);
-    virtual void backwardStep(std::vector<Field> &out, const std::vector<Field> &in, 
-                              const unsigned int mu, const unsigned int i, const unsigned l);
+    virtual void forwardStep(Field &outL, Field &outH, const Field &in,
+                             const unsigned int mu, const unsigned l);
+    virtual void backwardStep(Field &out, const Field &inL, const Field &inH,
+                              const unsigned int mu, const unsigned l);
     // make gauge buffers
     void makeGaugeBuffers(void);
     void fillGaugeBuffers(void);
 private:
-    bool                                 bufferFilled_{false};
-    const GaugeField                     &fineGauge_;
-    std::vector<std::vector<GaugeField>> gaugeBuffer_;
+    bool                                     bufferFilled_{false};
+    const GaugeField                         &fineGauge_;
+    std::vector<std::vector<GaugeField>>     gaugeBuffer_;
+    std::vector<std::vector<GaugeLinkField>> linkBuffer_;
 };
 
 /******************************************************************************
@@ -349,36 +371,42 @@ template <typename Field>
 void DwtBase<Field>::downsample(Field &out, const Field &in, 
                                 const unsigned int dir, const unsigned int n)
 {
-    GridBase                                     *dsGrid = out.Grid();
-    Grid::Coordinate                             x;
-    typename Field::vector_object::scalar_object buf;
+    GridBase *dsGrid = out.Grid();
 
-    for(int idx=0; idx < dsGrid->lSites(); idx++) 
+    autoView(inv, in, CpuRead);
+    autoView(outv, out, CpuWrite);
+    thread_for(idx, dsGrid->lSites(),
     {
+        Grid::Coordinate                             x;
+        typename Field::vector_object::scalar_object buf;
+
         dsGrid->LocalIndexToLocalCoor(idx, x);
         x[dir] *= n;
-        peekLocalSite(buf, in, x);
+        peekLocalSite(buf, inv, x);
         x[dir] /= n;
-        pokeLocalSite(buf, out, x);
-    }
+        pokeLocalSite(buf, outv, x);
+    });
 }
 
 template <typename Field>
 void DwtBase<Field>::upsample(Field &out, const Field &in, 
                               const unsigned int dir, const unsigned int n)
 {
-    GridBase                                     *dsGrid = in.Grid();
-    Grid::Coordinate                             x;
-    typename Field::vector_object::scalar_object buf;
+    GridBase *dsGrid = in.Grid();
 
     out = Zero();
-    for(int idx=0; idx < dsGrid->lSites(); idx++) 
+    autoView(inv, in, CpuRead);
+    autoView(outv, out, CpuWrite);
+    thread_for(idx, dsGrid->lSites(),
     {
+        Grid::Coordinate                             x;
+        typename Field::vector_object::scalar_object buf;
+
         dsGrid->LocalIndexToLocalCoor(idx, x);
-        peekLocalSite(buf, in, x);
+        peekLocalSite(buf, inv, x);
         x[dir] *= n;
-        pokeLocalSite(buf, out, x);
-    }
+        pokeLocalSite(buf, outv, x);
+    });
 }
 
 // DWT interface ///////////////////////////////////////////////////////////////
@@ -387,9 +415,9 @@ template <typename Field>
 void DwtBase<Field>::forward(typename LatticeWt<Field>::WtLevel &out, 
                              const Field &in)
 {
-    GridBase *         gFine = in.Grid();
+    GridBase           *gFine = in.Grid();
     unsigned int       nd = gFine->Nd(), l = levelFromGrid(gFine), outSize;
-    std::vector<Field> start, *prev, *current;
+    std::vector<Field> *prev = nullptr, *current;
 
     outSize = 1;
     for (unsigned int mu = 0; mu < nd; ++mu)
@@ -397,21 +425,21 @@ void DwtBase<Field>::forward(typename LatticeWt<Field>::WtLevel &out,
         outSize *= 2;
     }
     assert(out.size() == outSize);
-    start.push_back(in);
-    prev    = &start; 
-    current = (nd == 1) ? &out : &buffer_[l][0];
     for (unsigned int mu = 0; mu < nd; ++mu)
     {
-        std::cout << GridLogIterative << "forward  DWT level " << l 
-                  << " direction " << mu << " -> " << current->size() << " " 
+        unsigned int nIn = 1u << mu;
+
+        current = (mu == nd - 1) ? &out : &buffer_[l][mu];
+        std::cout << GridLogIterative << "forward  DWT level " << l
+                  << " direction " << mu << " -> " << current->size() << " "
                   << (*current)[0].Grid()->FullDimensions()
                   << " lattices" << std::endl;
-        for (unsigned int i = 0; i < prev->size(); ++i)
+        for (unsigned int i = 0; i < nIn; ++i)
         {
-            forwardStep(*current, *prev, mu, i, l);
+            forwardStep((*current)[2*i], (*current)[2*i + 1],
+                        (mu == 0) ? in : (*prev)[i], mu, l);
         }
-        prev    = current;
-        current = (mu == nd - 2) ? &out : &buffer_[l][mu + 1];
+        prev = current;
     }
 }
 
@@ -421,7 +449,10 @@ void DwtBase<Field>::forward(LatticeWt<Field> &out, const Field &in)
 {
     const Field *pt = &in;
 
-    out.resize(grid_, level_);
+    if ((out().size() != level_) or (out.getGrid() != grid_))
+    {
+        out.resize(grid_, level_);
+    }
     for (unsigned int l = 0; l < level_; ++l)
     {
         forward(out(l), *pt);
@@ -433,9 +464,17 @@ void DwtBase<Field>::forward(LatticeWt<Field> &out, const Field &in)
 template <typename Field>
 void DwtBase<Field>::backward(Field &out, const typename LatticeWt<Field>::WtLevel &in)
 {
-    GridBase           *gFine = out.Grid();
-    unsigned int       nd = gFine->Nd(), l = levelFromGrid(gFine), inSize;
-    std::vector<Field> end(1, out.Grid()), *prev, *current;
+    backward(out, in, nullptr);
+}
+
+template <typename Field>
+void DwtBase<Field>::backward(Field &out, const typename LatticeWt<Field>::WtLevel &in,
+                              const Field *low)
+{
+    GridBase                 *gFine = out.Grid();
+    unsigned int             nd = gFine->Nd(), l = levelFromGrid(gFine), inSize;
+    const std::vector<Field> *prev = &in;
+    std::vector<Field>       *current;
 
     inSize = 1;
     for (unsigned int mu = 0; mu < nd; ++mu)
@@ -443,38 +482,43 @@ void DwtBase<Field>::backward(Field &out, const typename LatticeWt<Field>::WtLev
         inSize *= 2;
     }
     assert(in.size() == inSize);
-    prev    = const_cast<std::vector<Field> *>(&in);
-    current = (nd == 1) ? &end : &buffer_[l][nd - 2];
     for (unsigned int mup1 = nd; mup1 > 0; --mup1)
     {
-        unsigned int mu = mup1 - 1;
+        unsigned int mu = mup1 - 1, nOut = 1u << mu;
 
-        std::cout << GridLogIterative << "backward DWT level " << l 
-                  << " direction " << mu << " -> " << current->size() << " " 
-                  << (*current)[0].Grid()->FullDimensions()
+        current = (mu == 0) ? nullptr : &buffer_[l][mu - 1];
+        std::cout << GridLogIterative << "backward DWT level " << l
+                  << " direction " << mu << " -> " << nOut << " "
+                  << ((mu == 0) ? gFine : (*current)[0].Grid())->FullDimensions()
                   << " lattices" << std::endl;
-        for (unsigned int i = 0; i < current->size(); ++i)
+        for (unsigned int i = 0; i < nOut; ++i)
         {
-            backwardStep(*current, *prev, mu, i, l);
+            const Field &inL = ((mu == nd - 1) and (i == 0) and low) ? *low : (*prev)[2*i];
+
+            backwardStep((mu == 0) ? out : (*current)[i], inL, (*prev)[2*i + 1], mu, l);
         }
-        prev    = current;
-        current = (mu == 1) ? &end : &buffer_[l][mu - 2];
+        prev = current;
     }
-    out = end[0];
 }
 
 // multi-level backward
 template <typename Field>
 void DwtBase<Field>::backward(Field &out, const LatticeWt<Field> &in)
 {
-    LatticeWt<Field> tmp = in;
+    // low[l - 1] is the reconstructed low component of level l - 1, which
+    // replaces in(l - 1, 0) when going down the levels
+    std::vector<Field> low;
 
-    assert(level_ == tmp().size());
+    assert(level_ == in().size());
+    for (unsigned int l = 1; l < level_; ++l)
+    {
+        low.emplace_back(grid_[l]);
+    }
     for (unsigned int l = level_ - 1; l > 0; --l)
     {
-        backward(tmp(l - 1, 0), tmp(l));
+        backward(low[l - 1], in(l), (l == level_ - 1) ? nullptr : &low[l]);
     }
-    backward(out, tmp(0));
+    backward(out, in(0), (level_ > 1) ? &low[0] : nullptr);
 }
 
 // grid utilities //////////////////////////////////////////////////////////////
@@ -536,7 +580,7 @@ GridBase * DwtBase<Field>::coarsenGrid(GridBase * g, const unsigned int level)
 {
     assert(level >= 1);
 
-    std::vector<unsigned int> nVec(g->Nd(), 2*level);
+    std::vector<unsigned int> nVec(g->Nd(), 1u << level);
     
     return downsampleGrid(g, nVec);
 }
@@ -546,78 +590,131 @@ GridBase * DwtBase<Field>::coarsenGrid(GridBase * g, const unsigned int level)
  *                        Dwt template implementation                         *
  ******************************************************************************/
 // filter convolution //////////////////////////////////////////////////////////
+// out(x) = sum_k filter[k]*in(x + k + offset), with 1 - n <= offset <= 0
 template <typename Field>
-void Dwt<Field>::filterConvolution(Field &out, const Field &in, 
-                                   const std::vector<Real> &filter,
+void Dwt<Field>::filterConvolution(Field &outL, Field &outH, const Field &in,
+                                   const std::vector<Real> &filterL,
+                                   const std::vector<Real> &filterH,
                                    const unsigned int dir,
                                    const int offset)
 {
-    assert(in.Grid()->FullDimensions()[dir] >= filter.size());
+    const int n = filterL.size();
+
+    assert(static_cast<int>(filterH.size()) == n);
+    assert(in.Grid()->FullDimensions()[dir] >= n);
 
     Field buf(in.Grid());
 
-    out = Zero();
-    buf = in;
-    
-    for (int i = 0; i >= offset; i--)
+    outL = filterL[-offset]*in;
+    outH = filterH[-offset]*in;
+    if (offset < 0)
     {
-        out += filter[i - offset]*buf;
-        buf  = Cshift(buf, dir, -1);
+        buf = Cshift(in, dir, -1);
+        for (int i = -1; i >= offset; i--)
+        {
+            outL += filterL[i - offset]*buf;
+            outH += filterH[i - offset]*buf;
+            if (i > offset)
+            {
+                buf = Cshift(buf, dir, -1);
+            }
+        }
     }
-    buf = Cshift(in, dir, 1);
-    for (int i = 1; i < filter.size() + offset; ++i)
+    if (n + offset > 1)
     {
-        out += filter[i - offset]*buf;
-        buf  = Cshift(buf, dir, 1);
+        buf = Cshift(in, dir, 1);
+        for (int i = 1; i < n + offset; ++i)
+        {
+            outL += filterL[i - offset]*buf;
+            outH += filterH[i - offset]*buf;
+            if (i < n + offset - 1)
+            {
+                buf = Cshift(buf, dir, 1);
+            }
+        }
+    }
+}
+
+// out(x) = sum_k filterL[k]*inL(x + k + offset) + filterH[k]*inH(x + k + offset),
+// with 1 - n <= offset <= 0
+template <typename Field>
+void Dwt<Field>::filterConvolutionSum(Field &out, const Field &inL, const Field &inH,
+                                      const std::vector<Real> &filterL,
+                                      const std::vector<Real> &filterH,
+                                      const unsigned int dir,
+                                      const int offset)
+{
+    const int n = filterL.size(), iMax = n + offset - 1;
+
+    assert(static_cast<int>(filterH.size()) == n);
+    assert(inL.Grid()->FullDimensions()[dir] >= n);
+
+    Field acc(inL.Grid());
+
+    out = filterL[-offset]*inL + filterH[-offset]*inH;
+    if (iMax > 0)
+    {
+        acc = filterL[n - 1]*inL + filterH[n - 1]*inH;
+        for (int i = iMax - 1; i >= 1; --i)
+        {
+            acc = Cshift(acc, dir, 1) + filterL[i - offset]*inL + filterH[i - offset]*inH;
+        }
+        out += Cshift(acc, dir, 1);
+    }
+    if (offset < 0)
+    {
+        acc = filterL[0]*inL + filterH[0]*inH;
+        for (int i = offset + 1; i <= -1; ++i)
+        {
+            acc = Cshift(acc, dir, -1) + filterL[i - offset]*inL + filterH[i - offset]*inH;
+        }
+        out += Cshift(acc, dir, -1);
     }
 }
 
 // transform ///////////////////////////////////////////////////////////////////
 template <typename Field>
-void Dwt<Field>::forwardOp(Field &out, const Field &in, 
-                           const std::vector<Real> &filter, 
+void Dwt<Field>::forwardOp(Field &outL, Field &outH, const Field &in,
+                           const std::vector<Real> &filterL,
+                           const std::vector<Real> &filterH,
                            const unsigned int dir)
 {
-    Field buf(in.Grid());
-    int   offset = -filter.size()/2;
+    Field bufL(in.Grid()), bufH(in.Grid());
+    int   offset = -static_cast<int>(filterL.size()/2);
 
-    assert(out.Grid()->FullDimensions()[dir] == in.Grid()->FullDimensions()[dir]/2);
-    filterConvolution(buf, in, filter, dir, offset);
-    this->downsample(out, buf, dir);
+    assert(outL.Grid()->FullDimensions()[dir] == in.Grid()->FullDimensions()[dir]/2);
+    filterConvolution(bufL, bufH, in, filterL, filterH, dir, offset);
+    this->downsample(outL, bufL, dir);
+    this->downsample(outH, bufH, dir);
 }
 
 template <typename Field>
-void Dwt<Field>::backwardOp(Field &out, const Field &in, 
-                            const std::vector<Real> &filter, 
+void Dwt<Field>::backwardOp(Field &out, const Field &inL, const Field &inH,
+                            const std::vector<Real> &filterL,
+                            const std::vector<Real> &filterH,
                             const unsigned int dir)
 {
-    Field buf(out.Grid());
-    int   offset = -filter.size()/2;
+    Field bufL(out.Grid()), bufH(out.Grid());
+    int   n = filterL.size(), offset = -n/2;
 
-    assert(out.Grid()->FullDimensions()[dir] == 2*in.Grid()->FullDimensions()[dir]);
-    this->upsample(buf, in, dir);
-    filterConvolution(out, buf, filter, dir, -offset - filter.size() + 1);
+    assert(out.Grid()->FullDimensions()[dir] == 2*inL.Grid()->FullDimensions()[dir]);
+    this->upsample(bufL, inL, dir);
+    this->upsample(bufH, inH, dir);
+    filterConvolutionSum(out, bufL, bufH, filterL, filterH, dir, -offset - n + 1);
 }
 
 template <typename Field>
-void Dwt<Field>::forwardStep(std::vector<Field> &out, const std::vector<Field> &in, 
-                             const unsigned int mu, const unsigned int i, const unsigned l)
+void Dwt<Field>::forwardStep(Field &outL, Field &outH, const Field &in,
+                             const unsigned int mu, const unsigned l)
 {
-    forwardOp(out[2*i], in[i], this->getFilter().fwdL, mu);
-    forwardOp(out[2*i + 1], in[i], this->getFilter().fwdH, mu);
+    forwardOp(outL, outH, in, this->getFilter().fwdL, this->getFilter().fwdH, mu);
 }
 
 template <typename Field>
-void Dwt<Field>::backwardStep(std::vector<Field> &out, const std::vector<Field> &in, 
-                              const unsigned int mu, const unsigned int i, const unsigned l)
+void Dwt<Field>::backwardStep(Field &out, const Field &inL, const Field &inH,
+                              const unsigned int mu, const unsigned l)
 {
-    Field tmp(out[0].Grid());
-
-    out[i] = Zero();
-    backwardOp(tmp, in[2*i], this->getFilter().bwdL, mu);
-    out[i] += tmp;
-    backwardOp(tmp, in[2*i + 1], this->getFilter().bwdH, mu);
-    out[i] += tmp;
+    backwardOp(out, inL, inH, this->getFilter().bwdL, this->getFilter().bwdH, mu);
 }
 
 /******************************************************************************
@@ -641,17 +738,21 @@ void CovariantDwt<Field, GImpl>::makeGaugeBuffers(void)
     unsigned int nd = this->getFineGrid()->Nd();
 
     gaugeBuffer_.resize(this->getLevel());
+    linkBuffer_.resize(this->getLevel());
     for (unsigned int l = 0; l < this->getLevel(); ++l)
     {
-        unsigned int outSize = 1;
-
         for (unsigned int mu = 0; mu < nd; ++mu)
         {
             gaugeBuffer_[l].emplace_back(this->grid(l, mu));
+            linkBuffer_[l].emplace_back((mu == 0) ?
+                ((l == 0) ? fineGauge_.Grid() : this->getCoarseGrid(l - 1)) :
+                this->grid(l, mu - 1));
         }
     }
 }
 
+// linkBuffer_[l][mu] is the link in direction mu on the input grid of the step
+// (l, mu), i.e. before blocking in direction mu
 template <typename Field, typename GImpl>
 void CovariantDwt<Field, GImpl>::fillGaugeBuffers(void)
 {
@@ -663,6 +764,7 @@ void CovariantDwt<Field, GImpl>::fillGaugeBuffers(void)
         for (unsigned int l = 0; l < this->getLevel(); ++l)
         for (unsigned int mu = 0; mu < nd; ++mu)
         {
+            linkBuffer_[l][mu] = peekLorentz(*pt, mu);
             gaugeBlock(gaugeBuffer_[l][mu], *pt, mu);
             pt = &(gaugeBuffer_[l][mu]);
         }
@@ -686,124 +788,142 @@ void CovariantDwt<Field, GImpl>::gaugeBlock(GaugeField &out, const GaugeField &i
 }
 
 // filter convolution //////////////////////////////////////////////////////////
+// out(x) = sum_k filter[k]*U(x, x + k + offset)*in(x + k + offset),
+// with 1 - n <= offset <= 0
 template <typename Field, typename GImpl>
-void CovariantDwt<Field, GImpl>::filterConvolution(Field &out, const Field &in,
+void CovariantDwt<Field, GImpl>::filterConvolution(Field &outL, Field &outH, const Field &in,
                                                    const GaugeLinkField &Umu,
-                                                   const std::vector<Real> &filter,
+                                                   const std::vector<Real> &filterL,
+                                                   const std::vector<Real> &filterH,
                                                    const unsigned int mu, const int offset)
 {
-    assert(in.Grid()->FullDimensions()[mu] >= filter.size());
+    const int n = filterL.size();
+
+    assert(static_cast<int>(filterH.size()) == n);
+    assert(in.Grid()->FullDimensions()[mu] >= n);
 
     Field buf(in.Grid());
 
-    out = Zero();
-    buf = in;
-    for (int i = 0; i >= offset; i--)
+    outL = filterL[-offset]*in;
+    outH = filterH[-offset]*in;
+    if (offset < 0)
     {
-        out += filter[i - offset]*buf;
-        buf  = GImpl::CovShiftBackward(Umu, mu, buf);
+        buf = GImpl::CovShiftBackward(Umu, mu, in);
+        for (int i = -1; i >= offset; i--)
+        {
+            outL += filterL[i - offset]*buf;
+            outH += filterH[i - offset]*buf;
+            if (i > offset)
+            {
+                buf = GImpl::CovShiftBackward(Umu, mu, buf);
+            }
+        }
     }
-    buf = GImpl::CovShiftForward(Umu, mu, in);
-    for (int i = 1; i < filter.size() + offset; ++i)
+    if (n + offset > 1)
     {
-        out += filter[i - offset]*buf;
-        buf  = GImpl::CovShiftForward(Umu, mu, buf);
+        buf = GImpl::CovShiftForward(Umu, mu, in);
+        for (int i = 1; i < n + offset; ++i)
+        {
+            outL += filterL[i - offset]*buf;
+            outH += filterH[i - offset]*buf;
+            if (i < n + offset - 1)
+            {
+                buf = GImpl::CovShiftForward(Umu, mu, buf);
+            }
+        }
+    }
+}
+
+// out(x) = sum_k filterL[k]*U(x, x + k + offset)*inL(x + k + offset)
+//        + filterH[k]*U(x, x + k + offset)*inH(x + k + offset),
+// with 1 - n <= offset <= 0
+template <typename Field, typename GImpl>
+void CovariantDwt<Field, GImpl>::filterConvolutionSum(Field &out, const Field &inL,
+                                                      const Field &inH,
+                                                      const GaugeLinkField &Umu,
+                                                      const std::vector<Real> &filterL,
+                                                      const std::vector<Real> &filterH,
+                                                      const unsigned int mu, const int offset)
+{
+    const int n = filterL.size(), iMax = n + offset - 1;
+
+    assert(static_cast<int>(filterH.size()) == n);
+    assert(inL.Grid()->FullDimensions()[mu] >= n);
+
+    Field acc(inL.Grid());
+
+    out = filterL[-offset]*inL + filterH[-offset]*inH;
+    if (iMax > 0)
+    {
+        acc = filterL[n - 1]*inL + filterH[n - 1]*inH;
+        for (int i = iMax - 1; i >= 1; --i)
+        {
+            acc = GImpl::CovShiftForward(Umu, mu, acc)
+                  + filterL[i - offset]*inL + filterH[i - offset]*inH;
+        }
+        out += GImpl::CovShiftForward(Umu, mu, acc);
+    }
+    if (offset < 0)
+    {
+        acc = filterL[0]*inL + filterH[0]*inH;
+        for (int i = offset + 1; i <= -1; ++i)
+        {
+            acc = GImpl::CovShiftBackward(Umu, mu, acc)
+                  + filterL[i - offset]*inL + filterH[i - offset]*inH;
+        }
+        out += GImpl::CovShiftBackward(Umu, mu, acc);
     }
 }
 
 // transform ///////////////////////////////////////////////////////////////////
 template <typename Field, typename GImpl>
-void CovariantDwt<Field, GImpl>::forwardOp(Field &out, const Field &in, const GaugeLinkField &Umu,
-                                           const std::vector<Real> &filter, const unsigned int dir)
+void CovariantDwt<Field, GImpl>::forwardOp(Field &outL, Field &outH, const Field &in,
+                                           const GaugeLinkField &Umu,
+                                           const std::vector<Real> &filterL,
+                                           const std::vector<Real> &filterH,
+                                           const unsigned int dir)
 {
-    Field buf(in.Grid());
-    int   offset = -filter.size()/2;
+    Field bufL(in.Grid()), bufH(in.Grid());
+    int   offset = -static_cast<int>(filterL.size()/2);
 
-    assert(out.Grid()->FullDimensions()[dir] == in.Grid()->FullDimensions()[dir]/2);
-    filterConvolution(buf, in, Umu, filter, dir, offset);
-    this->downsample(out, buf, dir);
+    assert(outL.Grid()->FullDimensions()[dir] == in.Grid()->FullDimensions()[dir]/2);
+    filterConvolution(bufL, bufH, in, Umu, filterL, filterH, dir, offset);
+    this->downsample(outL, bufL, dir);
+    this->downsample(outH, bufH, dir);
 }
 
 template <typename Field, typename GImpl>
-void CovariantDwt<Field, GImpl>::backwardOp(Field &out, const Field &in, const GaugeLinkField &Umu,
-                                            const std::vector<Real> &filter, const unsigned int dir)
+void CovariantDwt<Field, GImpl>::backwardOp(Field &out, const Field &inL, const Field &inH,
+                                            const GaugeLinkField &Umu,
+                                            const std::vector<Real> &filterL,
+                                            const std::vector<Real> &filterH,
+                                            const unsigned int dir)
 {
-    Field buf(out.Grid());
-    int   offset = -filter.size()/2;
+    Field bufL(out.Grid()), bufH(out.Grid());
+    int   n = filterL.size(), offset = -n/2;
 
-    assert(out.Grid()->FullDimensions()[dir] == 2*in.Grid()->FullDimensions()[dir]);
-    this->upsample(buf, in, dir);
-    filterConvolution(out, buf, Umu, filter, dir, -offset - filter.size() + 1);
+    assert(out.Grid()->FullDimensions()[dir] == 2*inL.Grid()->FullDimensions()[dir]);
+    this->upsample(bufL, inL, dir);
+    this->upsample(bufH, inH, dir);
+    filterConvolutionSum(out, bufL, bufH, Umu, filterL, filterH, dir, -offset - n + 1);
 }
 
 template <typename Field, typename GImpl>
-void CovariantDwt<Field, GImpl>::forwardStep(std::vector<Field> &out, 
-                                             const std::vector<Field> &in, 
-                                             const unsigned int mu, 
-                                             const unsigned int i, 
-                                             const unsigned l)
+void CovariantDwt<Field, GImpl>::forwardStep(Field &outL, Field &outH, const Field &in,
+                                             const unsigned int mu, const unsigned l)
 {
-    const GaugeField *Upt;
-
     fillGaugeBuffers();
-    if (mu == 0)
-    {
-        if (l == 0)
-        {
-            Upt = &fineGauge_;
-        }
-        else
-        {
-            Upt = &(gaugeBuffer_[l - 1].back());
-        }
-    }
-    else
-    {
-        Upt = &(gaugeBuffer_[l][mu - 1]);
-    }
-
-    GaugeLinkField Umu(Upt->Grid());
-
-    Umu = peekLorentz(*Upt, mu);
-    forwardOp(out[2*i], in[i], Umu, this->getFilter().fwdL, mu);
-    forwardOp(out[2*i + 1], in[i], Umu, this->getFilter().fwdH, mu);
+    forwardOp(outL, outH, in, linkBuffer_[l][mu], this->getFilter().fwdL,
+              this->getFilter().fwdH, mu);
 }
 
 template <typename Field, typename GImpl>
-void CovariantDwt<Field, GImpl>::backwardStep(std::vector<Field> &out, 
-                                              const std::vector<Field> &in, 
-                                              const unsigned int mu, 
-                                              const unsigned int i, 
-                                              const unsigned l)
+void CovariantDwt<Field, GImpl>::backwardStep(Field &out, const Field &inL, const Field &inH,
+                                              const unsigned int mu, const unsigned l)
 {
-    const GaugeField *Upt;
-
     fillGaugeBuffers();
-    if (mu == 0)
-    {
-        if (l == 0)
-        {
-            Upt = &fineGauge_;
-        }
-        else
-        {
-            Upt = &(gaugeBuffer_[l - 1].back());
-        }
-    }
-    else
-    {
-        Upt = &(gaugeBuffer_[l][mu - 1]);
-    }
-
-    GaugeLinkField Umu(Upt->Grid());
-    Field          tmp(out[0].Grid());
-
-    Umu    = peekLorentz(*Upt, mu);
-    out[i] = Zero();
-    backwardOp(tmp, in[2*i], Umu, this->getFilter().bwdL, mu);
-    out[i] += tmp;
-    backwardOp(tmp, in[2*i + 1], Umu, this->getFilter().bwdH, mu);
-    out[i] += tmp;
+    backwardOp(out, inL, inH, linkBuffer_[l][mu], this->getFilter().bwdL,
+               this->getFilter().bwdH, mu);
 }
 
 END_HADRONS_NAMESPACE
