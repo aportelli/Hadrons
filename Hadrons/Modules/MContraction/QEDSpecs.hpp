@@ -24,6 +24,10 @@ BEGIN_HADRONS_NAMESPACE
  i Tr[q * Gamma_{mu}](x, x) * G^{mu,nu}(x, y) * i Tr[loop * Gamma_{nu}](y, y) 
  \__________________________________________/
                     Tadpole
+
+ Optional parameter `projection`: if "imag", only the imaginary parts of the two loop traces
+ are kept. The traces are imaginary for exact propagators (gamma5-hermiticity), so this removes
+ a term of zero expectation value from stochastic estimates.
 */
 
 
@@ -35,6 +39,7 @@ public:
     GRID_SERIALIZABLE_CLASS_MEMBERS(QEDSpecsPar,
                                     std::string, tadpole,
                                     std::string, loop,
+                                    std::string, projection,
                                     std::string, output)
 };
 
@@ -131,6 +136,17 @@ void TQEDSpecs<FImpl, VType>::execute(void)
     envGetTmp(LatticeComplex, looptrace);
 
     ComplexD result = 0;             // Output variable.
+    ComplexD ci(0.0,1.0);
+    bool     imagProjection = false;
+
+    if (par().projection == "imag")
+    {
+        imagProjection = true;
+    }
+    else if (!par().projection.empty())
+    {
+        HADRONS_ERROR(Argument, "unknown projection '" + par().projection + "'");
+    }
 
     // Perform the Lorentz index contraction between the
     // tadpole field and the EM current insertion on the loop.
@@ -138,6 +154,14 @@ void TQEDSpecs<FImpl, VType>::execute(void)
     {
       looptrace  = trace(loop*Gamma(Gmu[mu]));
       tadpole_mu = peekLorentz(tadpole, mu);
+      if (imagProjection)
+      {
+          // tadpole_mu = i*(trace convolved with the photon), so for a real photon
+          // propagator, keeping the imaginary part of that trace leaves the real part
+          // of tadpole_mu.
+          tadpole_mu = real(tadpole_mu);
+          looptrace  = ci*imag(looptrace);
+      }
       result += TensorRemove(sum(tadpole_mu * looptrace));
     }
     // The tadpole is assumed to already have the factor i from the
